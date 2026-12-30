@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>에코백 패턴 계산기</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #23303b; --sub: #5a6772; --line: #cfd6da;
+    --bg: #eef1f0; --card: #fff; --accent: #1f5f8b; --error: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px 40px; background: var(--bg); color: var(--ink);
+    font-family: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    line-height: 1.6; word-break: keep-all;
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; line-height: 1.3; margin: 0 0 4px; }
+  h2 { font-size: 1.1rem; margin: 28px 0 8px; }
+  p { margin: 0; }
+  .sub { color: var(--sub); font-size: .95rem; }
+  form, #result { background: var(--card); border-radius: 10px; padding: 20px; margin-top: 20px; }
+  .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .fields .seam { grid-column: 3; }
+  label { display: block; font-weight: 600; font-size: .95rem; }
+  input {
+    width: 100%; height: 48px; margin-top: 4px; padding: 0 10px;
+    border: 1px solid #87939c; border-radius: 6px; background: #fff; color: inherit;
+    font: inherit; font-size: 1.1rem;
+  }
+  .unit { display: flex; align-items: center; gap: 4px; }
+  .unit input { flex: 1; min-width: 0; }
+  .unit span { margin-top: 4px; color: var(--sub); }
+  input[aria-invalid="true"] { border: 2px solid var(--error); }
+  button {
+    width: 100%; height: 50px; margin-top: 16px; border: 0; border-radius: 6px;
+    background: var(--accent); color: #fff; font: inherit; font-weight: 700; font-size: 1.05rem; cursor: pointer;
+  }
+  button:hover { background: #174a6d; }
+  :focus-visible { outline: 3px solid #e0a030; outline-offset: 2px; }
+  #error { color: var(--error); font-weight: 600; margin-top: 10px; }
+  #error:empty { display: none; }
+  #result > h2:first-of-type { margin-top: 16px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 10px 6px; border-bottom: 1px solid var(--line); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { color: var(--sub); font-size: .9rem; }
+  tbody td { font-weight: 700; }
+  svg { display: block; width: 100%; max-width: 440px; height: auto; margin: 0 auto; }
+  svg text { font-family: inherit; font-size: 15px; font-weight: 700; fill: var(--ink); }
+  ul { margin: 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>에코백 패턴 계산기</h1>
+  <p class="sub">완성했을 때의 크기를 넣으면 시접을 포함한 재단 치수를 알려 드려요.</p>
+
+  <form id="form" novalidate>
+    <div class="fields">
+      <label>가로(cm)<span class="unit"><input id="w" type="number" inputmode="decimal" min="0" step="0.1" value="36"><span aria-hidden="true">cm</span></span></label>
+      <label>세로(cm)<span class="unit"><input id="h" type="number" inputmode="decimal" min="0" step="0.1" value="38"><span aria-hidden="true">cm</span></span></label>
+      <label>폭(cm)<span class="unit"><input id="d" type="number" inputmode="decimal" min="0" step="0.1" value="10"><span aria-hidden="true">cm</span></span></label>
+      <label class="seam">시접(cm)<span class="unit"><input id="s" type="number" inputmode="decimal" min="0" step="0.1" value="1"><span aria-hidden="true">cm</span></span></label>
+    </div>
+    <button type="submit">패턴 계산하기</button>
+    <p id="error" role="alert"></p>
+  </form>
+
+  <section id="result" aria-live="polite" hidden>
+    <p class="sub" id="summary"></p>
+    <h2>재단 치수</h2>
+    <table>
+      <thead><tr><th scope="col">부분</th><th scope="col">가로(cm)</th><th scope="col">세로(cm)</th><th scope="col">수량</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <button type="button" id="print">인쇄</button>
+    <h2>몸판 그림</h2>
+    <div id="drawing"></div>
+    <h2>끈 그림</h2>
+    <div id="strapDrawing"></div>
+    <h2>재단 안내</h2>
+    <ul id="notes"></ul>
+  </section>
+</main>
+
+<script>
+// ===== 기준값(cm): 만드는 방식에 맞게 여기만 바꾸면 됩니다 (시접은 화면에서 입력) =====
+const HEM = 3;             // 입구 접는 분량
+const STRAP_WIDTH = 2.5;   // 끈 완성 너비 (4겹으로 접음)
+const STRAP_LENGTH = 60;   // 끈 하나의 보이는 길이
+const STRAP_TUCK = 3;      // 끈 한쪽 끝이 가방 안으로 들어가는 길이
+const MAX = 200;           // 입력 최댓값
+
+const $ = id => document.getElementById(id);
+const fmt = n => String(Math.round(n * 100) / 100);
+
+function calculate(w, h, d, seam) {
+  return {
+    seam,
+    bodyW: w + d + seam * 2,
+    bodyH: h + d / 2 + HEM + seam * 2,
+    corner: d / 2,                      // 원단 끝에서 잰 정사각형 한 변
+    strapW: STRAP_WIDTH * 4 + seam * 2,
+    strapL: STRAP_LENGTH + STRAP_TUCK * 2 + seam * 2
+  };
+}
+
+function drawBody(p) {
+  const scale = Math.min(230 / p.bodyW, 280 / p.bodyH);
+  const rw = p.bodyW * scale, rh = p.bodyH * scale;
+  const x = 20 + (230 - rw) / 2, y = 42, r = x + rw, b = y + rh;
+  const s = p.seam * scale, hem = HEM * scale, c = p.corner * scale;
+  const dash = 'stroke="#5a6772" stroke-width="1.2" stroke-dasharray="5 4" fill="none"';
+  const dim = 'stroke="#1f5f8b" stroke-width="1.5"';
+  const corner = cx => c > 0
+    ? `<rect x="${cx}" y="${b - c}" width="${c}" height="${c}" fill="#f2c9a1" stroke="#a8541c" stroke-width="1.5"/>` : '';
+  return `
+<svg viewBox="0 0 350 ${b + 20}" role="img" aria-label="몸판 직사각형, 가로 ${fmt(p.bodyW)}cm, 세로 ${fmt(p.bodyH)}cm">
+  <rect x="${x}" y="${y}" width="${rw}" height="${rh}" fill="#e3eef5" stroke="#23303b" stroke-width="2"/>
+  <path d="M${x} ${y + s}H${r} M${x} ${y + s + hem}H${r} M${x + s} ${y}V${b} M${r - s} ${y}V${b} M${x} ${b - s}H${r}" ${dash}/>
+  ${corner(x)}${corner(r - c)}
+  <path d="M${x} 30H${r} M${x} 25V35 M${r} 25V35" ${dim}/>
+  <text x="${x + rw / 2}" y="19" text-anchor="middle">${fmt(p.bodyW)}cm</text>
+  <path d="M${r + 12} ${y}V${b} M${r + 7} ${y}H${r + 17} M${r + 7} ${b}H${r + 17}" ${dim}/>
+  <text x="${r + 22}" y="${y + rh / 2 + 5}">${fmt(p.bodyH)}cm</text>
+</svg>`;
+}
+
+// 끈은 길어서 옆으로 눕혀 그립니다
+function drawStrap(p) {
+  const scale = 230 / p.strapL;
+  const rh = p.strapW * scale;
+  const x = 20, y = 42, r = x + 230, b = y + rh;
+  const s = p.seam * scale;
+  const dash = 'stroke="#5a6772" stroke-width="1.2" stroke-dasharray="5 4" fill="none"';
+  const dim = 'stroke="#1f5f8b" stroke-width="1.5"';
+  return `
+<svg viewBox="0 0 350 ${b + 20}" role="img" aria-label="옆으로 눕힌 끈 직사각형, 가로 ${fmt(p.strapW)}cm, 세로 ${fmt(p.strapL)}cm">
+  <rect x="${x}" y="${y}" width="230" height="${rh}" fill="#e3eef5" stroke="#23303b" stroke-width="2"/>
+  <path d="M${x} ${y + s}H${r} M${x} ${b - s}H${r} M${x + s} ${y}V${b} M${r - s} ${y}V${b}" ${dash}/>
+  <path d="M${x} 30H${r} M${x} 25V35 M${r} 25V35" ${dim}/>
+  <text x="${x + 115}" y="19" text-anchor="middle">${fmt(p.strapL)}cm</text>
+  <path d="M${r + 12} ${y}V${b} M${r + 7} ${y}H${r + 17} M${r + 7} ${b}H${r + 17}" ${dim}/>
+  <text x="${r + 22}" y="${y + rh / 2 + 5}">${fmt(p.strapW)}cm</text>
+</svg>`;
+}
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const names = { w: '가로', h: '세로', d: '폭', s: '시접' };
+  const zeroOk = id => id === 'd' || id === 's';
+  const v = {};
+  let firstBad = null;
+  $('error').textContent = '';
+
+  for (const id of ['w', 'h', 'd', 's']) {
+    const input = $(id);
+    const n = input.valueAsNumber;
+    const ok = Number.isFinite(n) && n <= MAX && (zeroOk(id) ? n >= 0 : n > 0);
+    input.setAttribute('aria-invalid', String(!ok));
+    if (!ok && !firstBad) firstBad = id;
+    v[id] = n;
+  }
+  if (firstBad) {
+    $('error').textContent = zeroOk(firstBad)
+      ? `${names[firstBad]}은 0부터 ${MAX}까지의 숫자로 넣어 주세요.`
+      : `${names[firstBad]}는 0보다 크고 ${MAX} 이하인 숫자로 넣어 주세요.`;
+    $('result').hidden = true;
+    $(firstBad).focus();
+    return;
+  }
+
+  const p = calculate(v.w, v.h, v.d, v.s);
+  $('summary').textContent = `완성 크기: 가로 ${fmt(v.w)} × 세로 ${fmt(v.h)} × 폭 ${fmt(v.d)}cm`;
+  $('rows').innerHTML = `
+    <tr><th scope="row">몸판</th><td>${fmt(p.bodyW)}</td><td>${fmt(p.bodyH)}</td><td>2장</td></tr>
+    <tr><th scope="row">끈</th><td>${fmt(p.strapW)}</td><td>${fmt(p.strapL)}</td><td>2장</td></tr>`;
+  $('drawing').innerHTML = drawBody(p);
+  $('strapDrawing').innerHTML = drawStrap(p);
+
+  const notes = [
+    `점선은 시접선이에요. 몸판과 끈 모두 사방 시접 ${fmt(p.seam)}cm가 치수에 들어 있고, 몸판 입구에는 접는 분량 ${fmt(HEM)}cm가 더 들어 있어요.`,
+    p.corner > 0
+      ? `주황색 두 모서리는 원단 끝에서 재어 ${fmt(p.corner)} × ${fmt(p.corner)}cm로 잘라 내면 바닥 폭이 생겨요.`
+      : '폭이 0이라 모서리를 자르지 않는 납작한 가방이에요.',
+    `끈은 ${p.seam > 0 ? '사방 시접을 먼저 안으로 접고 ' : ''}4겹으로 접어 너비 ${fmt(STRAP_WIDTH)}cm로 박아요. 보이는 길이는 ${fmt(STRAP_LENGTH)}cm이고, 양 끝 ${fmt(STRAP_TUCK)}cm씩은 가방 안으로 들어가요.`
+  ];
+  $('notes').innerHTML = notes.map(t => `<li>${t}</li>`).join('');
+  $('result').hidden = false;
+  $('result').scrollIntoView({ block: 'nearest' });
+});
+
+$('print').addEventListener('click', () => window.print());
+</script>
+</body>
+</html>
